@@ -57,7 +57,7 @@ def data_dir() -> Path:
     Deliberately *not* under any scan root: a move (or an unplugged drive) could
     make the library root disappear, taking a crash-recovery marker with it. The
     DB dir is the one location guaranteed to be local and present. Falls back to
-    the current working directory for in-memory/non-file DBs (tests).
+    ``_fallback_dir()`` for in-memory/non-file DBs.
     """
     url = settings.database_url
     if url.startswith("sqlite"):
@@ -67,6 +67,17 @@ def data_dir() -> Path:
             raw = url.split("sqlite://", 1)[1]
         if raw and raw != ":memory:":
             return Path(raw).parent
+    return _fallback_dir()
+
+
+def _fallback_dir() -> Path:
+    """Where ``data_dir()`` points when the DB has no directory of its own
+    (in-memory or non-file URLs): the current working directory.
+
+    Kept separate so the test suite, which runs on an in-memory DB, can redirect
+    it to a temp directory (STUDIO-466). Without that, every test that writes an
+    undo log or marker drops it into whatever directory pytest runs from.
+    """
     return Path.cwd()
 
 

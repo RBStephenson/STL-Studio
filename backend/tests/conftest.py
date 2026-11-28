@@ -5,6 +5,7 @@ Sets DATABASE_URL *before* any app module is imported so Settings() and
 create_engine() both pick up the test value.
 """
 import os
+import threading
 
 # Must happen before any app import
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -25,6 +26,36 @@ from app.models import Creator, Model, STLFile, VariantGroup
 # ---------------------------------------------------------------------------
 # DB + client fixtures
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _isolate_data_dir_fallback(tmp_path_factory, monkeypatch):
+    """Send write_lock's in-memory-DB fallback directory to a per-test temp dir.
+
+    The test DB is in-memory, so ``write_lock.data_dir()`` falls back to the
+    current working directory, and every test that wrote a reorganize undo log
+    or apply marker left it in backend/ (3,053 files by STUDIO-466). This
+    redirects only that fallback; a test that sets a file-backed
+    ``database_url`` still gets the DB's own directory.
+
+    A dedicated directory, not the test's ``tmp_path``: reorganize tests use
+    ``tmp_path`` as a library root, and an undo log appearing there would
+    change what they see. Created on first use only, so tests that never
+    reach the fallback pay nothing. Locked because apply jobs can reach it
+    from a background thread.
+    """
+    from app.services import write_lock
+
+    created: list[Path] = []
+    lock = threading.Lock()
+
+    def per_test_fallback_dir() -> Path:
+        with lock:
+            if not created:
+                created.append(tmp_path_factory.mktemp("data_dir_fallback"))
+            return created[0]
+
+    monkeypatch.setattr(write_lock, "_fallback_dir", per_test_fallback_dir)
+
 
 @pytest.fixture()
 def test_engine():
