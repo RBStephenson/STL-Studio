@@ -153,15 +153,25 @@ def test_single_flight_409_while_running(client, db):
     secrets.set_ai_api_key(db, "sk-test-key")
     guide = _make_guide(client)
 
+    entered = threading.Event()
     release = threading.Event()
 
     def blocking_gen(_db, _guide):
+        entered.set()
         release.wait(timeout=5)
         return _draft_with("Coal Black")
     draft_jobs.set_generator(blocking_gen)
 
     first = client.post(f"/painting/guides/{guide['id']}/draft")
     assert first.status_code == 202
+    # Wait until the worker has finished its own guide lookup and parked in the
+    # generator before sending the second request (STUDIO-465). The test DB is
+    # one StaticPool connection shared by every thread, and two threads reading
+    # it at the same instant corrupt each other's results (InterfaceError, or
+    # an empty read: the likely cause of CI's one-off 404). Once the worker is parked
+    # it touches no DB until released, but the job is still RUNNING, so this
+    # still proves single-flight.
+    assert entered.wait(5), "draft worker never reached the generator"
     # Second kickoff while the first is still running → 409.
     second = client.post(f"/painting/guides/{guide['id']}/draft")
     assert second.status_code == 409

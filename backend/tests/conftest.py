@@ -28,6 +28,14 @@ from app.models import Creator, Model, STLFile, VariantGroup
 
 @pytest.fixture()
 def test_engine():
+    # One in-memory connection shared by every thread (StaticPool), so a
+    # background worker and the test or request thread see the same data.
+    # The cost: that connection must never be used by two threads at the same
+    # instant. Simultaneous reads corrupt each other (sqlite3.InterfaceError,
+    # empty or garbled rows), the likely cause of the STUDIO-465 flake. A test that
+    # hits the API while a worker is running should first wait on an Event set
+    # once the worker has finished its DB reads (see
+    # test_single_flight_409_while_running).
     engine = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
