@@ -8,12 +8,30 @@ vi.mock("electron", () => ({
   ipcRenderer: { invoke },
 }));
 
+type StlStudioBridge = {
+  openLogsFolder: () => Promise<string>;
+  setPersistentDiagnosticsEnabled: (enabled: boolean) => Promise<void>;
+};
+
+// Vitest clears mock call history before every test (clearMocks defaults to
+// true since vitest 5), so a test cannot rely on a call recorded by an earlier
+// one. Re-run the preload script fresh for each test and return what it exposed.
+// The explicit mockClear keeps this helper correct even if clearMocks is turned off.
+async function loadBridge(): Promise<{ key: string; api: StlStudioBridge }> {
+  exposeInMainWorld.mockClear();
+  vi.resetModules();
+  await import("./preload");
+  expect(exposeInMainWorld).toHaveBeenCalledTimes(1);
+  const [key, api] = exposeInMainWorld.mock.calls[0] as [string, StlStudioBridge];
+  return { key, api };
+}
+
 describe("preload", () => {
   it("exposes stlStudio on the main world with the diagnostics bridge", async () => {
-    await import("./preload");
+    const { key, api } = await loadBridge();
 
-    expect(exposeInMainWorld).toHaveBeenCalledWith(
-      "stlStudio",
+    expect(key).toBe("stlStudio");
+    expect(api).toEqual(
       expect.objectContaining({
         openLogsFolder: expect.any(Function),
         setPersistentDiagnosticsEnabled: expect.any(Function),
@@ -22,11 +40,7 @@ describe("preload", () => {
   });
 
   it("openLogsFolder invokes diagnostics:open-logs", async () => {
-    const { contextBridge } = await import("electron");
-    const api = (contextBridge.exposeInMainWorld as ReturnType<typeof vi.fn>).mock.calls[0][1] as {
-      openLogsFolder: () => Promise<string>;
-      setPersistentDiagnosticsEnabled: (enabled: boolean) => Promise<void>;
-    };
+    const { api } = await loadBridge();
 
     invoke.mockResolvedValueOnce("/logs");
     await expect(api.openLogsFolder()).resolves.toBe("/logs");
@@ -34,10 +48,7 @@ describe("preload", () => {
   });
 
   it("setPersistentDiagnosticsEnabled invokes diagnostics:set-enabled with the flag", async () => {
-    const { contextBridge } = await import("electron");
-    const api = (contextBridge.exposeInMainWorld as ReturnType<typeof vi.fn>).mock.calls[0][1] as {
-      setPersistentDiagnosticsEnabled: (enabled: boolean) => Promise<void>;
-    };
+    const { api } = await loadBridge();
 
     invoke.mockResolvedValueOnce(undefined);
     await api.setPersistentDiagnosticsEnabled(true);
